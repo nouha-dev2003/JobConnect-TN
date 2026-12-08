@@ -3,6 +3,10 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
+import 'models/job.dart';
+import 'widgets/job_card.dart';
+import 'models/job_application.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,35 +20,6 @@ const Color navy = Color(0xFF173B67);
 const Color orange = Color(0xFFF28C28);
 const Color pageBg = Color(0xFFF5F7FA);
 
-class Job {
-  final int id;
-  final String title;
-  final String company;
-  final String city;
-  final String domain;
-  final String type;
-  final String salary;
-  final String description;
-
-  const Job({
-    required this.id,
-    required this.title,
-    required this.company,
-    required this.city,
-    required this.domain,
-    required this.type,
-    required this.salary,
-    required this.description,
-  });
-}
-
-class JobApplication {
-  final Job job;
-  String status;
-
-  JobApplication({required this.job, this.status = 'En attente'});
-}
-
 class JobConnectApp extends StatefulWidget {
   const JobConnectApp({super.key});
 
@@ -53,6 +28,11 @@ class JobConnectApp extends StatefulWidget {
 }
 
 class _JobConnectAppState extends State<JobConnectApp> {
+  // Navigator global pour ouvrir les pages depuis les callbacks des onglets.
+  final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+
   int selectedTab = 0;
 
   final List<Job> jobs = [
@@ -127,22 +107,23 @@ class _JobConnectAppState extends State<JobConnectApp> {
   }
 
   void applyToJob(Job job) {
+    debugPrint('BOUTON POSTULER CLIQUÉ');
     final alreadyApplied = applications.any((a) => a.job.id == job.id);
     if (alreadyApplied) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      scaffoldMessengerKey.currentState?.showSnackBar(
         const SnackBar(content: Text('Vous avez déjà postulé à cette offre.')),
       );
       return;
     }
     setState(() => applications.add(JobApplication(job: job)));
-    ScaffoldMessenger.of(context).showSnackBar(
+    scaffoldMessengerKey.currentState?.showSnackBar(
       const SnackBar(content: Text('Votre candidature a été enregistrée !')),
     );
   }
 
   void addJob(Job job) {
     setState(() => jobs.insert(0, job));
-    ScaffoldMessenger.of(context).showSnackBar(
+    scaffoldMessengerKey.currentState?.showSnackBar(
       const SnackBar(content: Text('Offre publiée avec succès.')),
     );
   }
@@ -189,10 +170,14 @@ class _JobConnectAppState extends State<JobConnectApp> {
         onDelete: deleteJob,
         onStatus: updateApplicationStatus,
       ),
-      const ProfileTab(),
+      ProfileTab(
+        onLoginSuccess: () => setState(() => selectedTab = 0),
+      ),
     ];
 
     return MaterialApp(
+      navigatorKey: navigatorKey,
+      scaffoldMessengerKey: scaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       title: 'JobConnect TN',
       theme: ThemeData(
@@ -259,9 +244,10 @@ class _JobConnectAppState extends State<JobConnectApp> {
   }
 
   void openJob(Job job) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
+    debugPrint('OPEN JOB: ${job.title}');
+    // Utiliser le Navigator de MaterialApp (le context de cet état est au-dessus).
+    navigatorKey.currentState?.push(
+      MaterialPageRoute<void>(
         builder: (_) => JobDetailsPage(
           job: job,
           isFavorite: favorites.contains(job.id),
@@ -272,6 +258,7 @@ class _JobConnectAppState extends State<JobConnectApp> {
     );
   }
 }
+
 
 class HomeTab extends StatelessWidget {
   final List<Job> jobs;
@@ -303,6 +290,19 @@ class HomeTab extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
+          const SizedBox(height: 16),
+
+          // Image de présentation
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: Image.asset(
+              'assets/job_banner.png',
+              height: 170,
+              width: double.infinity,
+              fit: BoxFit.cover,
+            ),
+          ),
+
           const SizedBox(height: 22),
           Container(
             padding: const EdgeInsets.all(22),
@@ -350,13 +350,13 @@ class HomeTab extends StatelessWidget {
           const SectionTitle(title: 'Offres récentes'),
           const SizedBox(height: 10),
           ...jobs.take(3).map(
-                (job) => JobCard(
-                  job: job,
-                  isFavorite: favorites.contains(job.id),
-                  onFavorite: () => onFavorite(job),
-                  onTap: () => onOpenJob(job),
-                ),
-              ),
+            (job) => JobCard(
+              job: job,
+              isFavorite: favorites.contains(job.id),
+              onFavorite: () => onFavorite(job),
+              onTap: () => onOpenJob(job),
+            ),
+          ),
           const SizedBox(height: 10),
           OutlinedButton(
             onPressed: onShowJobs,
@@ -646,7 +646,7 @@ class RecruiterTab extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
-                        value: application.status,
+                        initialValue: application.status,
                         decoration: const InputDecoration(
                           labelText: 'Statut de candidature',
                           border: OutlineInputBorder(),
@@ -726,7 +726,7 @@ class _AddJobDialogState extends State<AddJobDialog> {
                 _field(cityController, 'Ville'),
                 _field(salaryController, 'Salaire'),
                 DropdownButtonFormField<String>(
-                  value: domain,
+                  initialValue: domain,
                   decoration: const InputDecoration(labelText: 'Domaine'),
                   items: const [
                     'Informatique',
@@ -740,7 +740,7 @@ class _AddJobDialogState extends State<AddJobDialog> {
                   onChanged: (v) => setState(() => domain = v ?? domain),
                 ),
                 DropdownButtonFormField<String>(
-                  value: type,
+                  initialValue: type,
                   decoration: const InputDecoration(labelText: 'Type de contrat'),
                   items: const [
                     'Temps plein',
@@ -813,7 +813,9 @@ class _AddJobDialogState extends State<AddJobDialog> {
 }
 
 class ProfileTab extends StatelessWidget {
-  const ProfileTab({super.key});
+  final VoidCallback onLoginSuccess;
+
+  const ProfileTab({super.key, required this.onLoginSuccess});
 
   @override
   Widget build(BuildContext context) {
@@ -858,7 +860,9 @@ class ProfileTab extends StatelessWidget {
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => const SimpleAuthPage(),
+                      builder: (_) => SimpleAuthPage(
+                      onLoginSuccess: onLoginSuccess,
+                    ),
                     ),
                   ),
                 ),
@@ -884,7 +888,9 @@ class ProfileTab extends StatelessWidget {
 }
 
 class SimpleAuthPage extends StatefulWidget {
-  const SimpleAuthPage({super.key});
+  final VoidCallback onLoginSuccess;
+
+  const SimpleAuthPage({super.key, required this.onLoginSuccess});
 
   @override
   State<SimpleAuthPage> createState() => _SimpleAuthPageState();
@@ -911,6 +917,29 @@ class _SimpleAuthPageState extends State<SimpleAuthPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
     );
+  }
+
+  Future<void> _resetPassword() async {
+    final email = emailController.text.trim();
+
+    if (email.isEmpty) {
+      _showMessage('Veuillez saisir votre adresse e-mail.');
+      return;
+    }
+
+    if (!email.contains('@') || !email.contains('.')) {
+      _showMessage('Veuillez saisir une adresse e-mail valide.');
+      return;
+    }
+
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      _showMessage('Un e-mail de réinitialisation a été envoyé.');
+    } on FirebaseAuthException catch (e) {
+      _showMessage('Erreur : ${e.message ?? e.code}');
+    } catch (e) {
+      _showMessage('Erreur inattendue : $e');
+    }
   }
 
   Future<void> _submit() async {
@@ -997,6 +1026,7 @@ class _SimpleAuthPageState extends State<SimpleAuthPage> {
             ? 'Compte créé avec succès ! Bienvenue sur JobConnect TN.'
             : 'Connexion réussie ! Bienvenue sur JobConnect TN.',
       );
+      widget.onLoginSuccess();
       Navigator.pop(context);
     } on FirebaseAuthException catch (e) {
       var message = 'Une erreur d’authentification est survenue.';
@@ -1076,21 +1106,27 @@ class _SimpleAuthPageState extends State<SimpleAuthPage> {
           ),
           const SizedBox(height: 12),
           const Text('Je suis :', style: TextStyle(fontWeight: FontWeight.bold)),
-          RadioListTile<bool>(
-            value: true,
+          RadioGroup<bool>(
             groupValue: isCandidate,
-            title: const Text('Candidat'),
-            onChanged: isLoading
-                ? null
-                : (v) => setState(() => isCandidate = v ?? true),
-          ),
-          RadioListTile<bool>(
-            value: false,
-            groupValue: isCandidate,
-            title: const Text('Recruteur'),
-            onChanged: isLoading
-                ? null
-                : (v) => setState(() => isCandidate = v ?? false),
+            onChanged: (bool? value) {
+  if (value != null) {
+    setState(() {
+      isCandidate = value;
+    });
+  }
+},
+            child: const Column(
+              children: [
+                RadioListTile<bool>(
+                  value: true,
+                  title: Text('Candidat'),
+                ),
+                RadioListTile<bool>(
+                  value: false,
+                  title: Text('Recruteur'),
+                ),
+              ],
+            ),
           ),
           if (isRegistering)
             CheckboxListTile(
@@ -1112,6 +1148,11 @@ class _SimpleAuthPageState extends State<SimpleAuthPage> {
                   )
                 : Text(isRegistering ? 'Créer un compte' : 'Se connecter'),
           ),
+          if (!isRegistering)
+            TextButton(
+              onPressed: isLoading ? null : _resetPassword,
+              child: const Text('Mot de passe oublié ?'),
+            ),
           TextButton(
             onPressed: isLoading
                 ? null
@@ -1145,10 +1186,34 @@ class JobDetailsPage extends StatelessWidget {
     required this.onApply,
   });
 
+  // Ouvrir le site de l'entreprise via Google
+  Future<void> _openCompanyWebsite(BuildContext context) async {
+    final Uri url = Uri.https(
+      'www.google.com',
+      '/search',
+      {'q': '${job.company} site officiel'},
+    );
+
+    final bool opened = await launchUrl(
+      url,
+      mode: LaunchMode.externalApplication,
+    );
+
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible d’ouvrir le lien.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Détail de l’offre')),
+      appBar: AppBar(
+        title: const Text('Détail de l’offre'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(18),
         children: [
@@ -1172,34 +1237,83 @@ class JobDetailsPage extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   job.company,
-                  style: const TextStyle(color: Colors.white70, fontSize: 16),
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 16,
+                  ),
                 ),
               ],
             ),
           ),
+
           const SizedBox(height: 20),
-          _DetailLine(icon: Icons.location_on_outlined, text: job.city),
-          _DetailLine(icon: Icons.category_outlined, text: job.domain),
-          _DetailLine(icon: Icons.schedule, text: job.type),
-          _DetailLine(icon: Icons.payments_outlined, text: job.salary),
+
+          _DetailLine(
+            icon: Icons.location_on_outlined,
+            text: job.city,
+          ),
+          _DetailLine(
+            icon: Icons.category_outlined,
+            text: job.domain,
+          ),
+          _DetailLine(
+            icon: Icons.schedule,
+            text: job.type,
+          ),
+          _DetailLine(
+            icon: Icons.payments_outlined,
+            text: job.salary,
+          ),
+
           const SizedBox(height: 22),
-          const SectionTitle(title: 'Description du poste'),
+
+          const SectionTitle(
+            title: 'Description du poste',
+          ),
+
           const SizedBox(height: 8),
-          Text(job.description, style: const TextStyle(height: 1.5)),
+
+          Text(
+            job.description,
+            style: const TextStyle(height: 1.5),
+          ),
+
           const SizedBox(height: 24),
+
+          // Bouton favoris
           OutlinedButton.icon(
             onPressed: onFavorite,
             icon: Icon(
-              isFavorite ? Icons.favorite : Icons.favorite_border,
+              isFavorite
+                  ? Icons.favorite
+                  : Icons.favorite_border,
               color: orange,
             ),
-            label: Text(isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'),
+            label: Text(
+              isFavorite
+                  ? 'Retirer des favoris'
+                  : 'Ajouter aux favoris',
+            ),
           ),
+
           const SizedBox(height: 10),
+
+          // Bouton postuler
           ElevatedButton.icon(
             onPressed: onApply,
             icon: const Icon(Icons.send),
             label: const Text('Postuler maintenant'),
+          ),
+
+          const SizedBox(height: 10),
+
+          // Bouton site de l'entreprise
+          OutlinedButton.icon(
+            onPressed: () => _openCompanyWebsite(context),
+            icon: const Icon(Icons.language),
+            label: const Text(
+              'Visiter le site de l’entreprise',
+            ),
           ),
         ],
       ),
@@ -1207,80 +1321,7 @@ class JobDetailsPage extends StatelessWidget {
   }
 }
 
-class JobCard extends StatelessWidget {
-  final Job job;
-  final bool isFavorite;
-  final VoidCallback onFavorite;
-  final VoidCallback onTap;
-
-  const JobCard({
-    super.key,
-    required this.job,
-    required this.isFavorite,
-    required this.onFavorite,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      color: Colors.white,
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(15),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFE8D2),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(Icons.business, color: navy),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      job.title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: navy,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text('${job.company} • ${job.city}'),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${job.type} • ${job.salary}',
-                      style: const TextStyle(color: Colors.black54, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: onFavorite,
-                icon: Icon(
-                  isFavorite ? Icons.favorite : Icons.favorite_border,
-                  color: isFavorite ? Colors.red : Colors.grey,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
+ 
 class PageHeader extends StatelessWidget {
   final String title;
 
